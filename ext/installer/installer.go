@@ -443,8 +443,7 @@ func (r *run) exec(cmd *exec.Cmd, onStdout func(string)) (bool, int) {
 	wg.Wait()
 	err = cmd.Wait()
 	if err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) {
+		if ee, ok := errors.AsType[*exec.ExitError](err); ok {
 			return false, ee.ExitCode()
 		}
 		r.printError(err.Error())

@@ -238,7 +238,7 @@ func normalizeArchivePath(u *url.URL, segs []string, branch string) string {
 
 func segments(p string) []string {
 	var out []string
-	for _, s := range strings.Split(p, "/") {
+	for s := range strings.SplitSeq(p, "/") {
 		if s != "" {
 			out = append(out, s)
 		}
@@ -278,7 +278,8 @@ func DirectoryName(raw string) string {
 		if len(parts) == 0 {
 			return raw
 		}
-		last := strings.SplitN(strings.SplitN(parts[len(parts)-1], "?", 2)[0], "#", 2)[0]
+		last, _, _ := strings.Cut(parts[len(parts)-1], "?")
+		last, _, _ = strings.Cut(last, "#")
 		if i := strings.LastIndex(last, "."); i >= 0 {
 			last = last[:i]
 		}

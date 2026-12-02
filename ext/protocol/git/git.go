@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -170,22 +171,22 @@ func (g *Protocol) SyncCommands(ctx context.Context, a pm.ProtocolArgs) ([]pm.Co
 	p := params(a)
 	init := initArgs(p)
 	if st, err := os.Stat(path); err == nil && st.IsDir() {
-		cmds := []pm.Command{{Command: p.CommandPath, Args: append(append([]string{}, init...), "fetch")}}
+		cmds := []pm.Command{{Command: p.CommandPath, Args: append(slices.Clip(init), "fetch")}}
 		if p.CloneDepth <= 0 {
 			remote := attrs(a.Plugin).GitRemote
 			if remote == "" {
 				remote = p.DefaultRemote
 			}
 			cmds = append(cmds, pm.Command{Command: p.CommandPath,
-				Args: append(append([]string{}, init...), "remote", "set-head", remote, "-a")})
+				Args: append(slices.Clip(init), "remote", "set-head", remote, "-a")})
 		}
 		cmds = append(cmds,
-			pm.Command{Command: p.CommandPath, Args: append(append([]string{}, init...), p.PullArgs...)},
-			pm.Command{Command: p.CommandPath, Args: append(append([]string{}, init...), "submodule", "update", "--init", "--recursive")},
+			pm.Command{Command: p.CommandPath, Args: append(slices.Clip(init), p.PullArgs...)},
+			pm.Command{Command: p.CommandPath, Args: append(slices.Clip(init), "submodule", "update", "--init", "--recursive")},
 		)
 		return cmds, nil
 	}
-	args := append(append([]string{}, init...), "clone", "--recursive")
+	args := append(slices.Clip(init), "clone", "--recursive")
 	if p.EnablePartialClone {
 		args = append(args, "--filter=blob:none")
 	}
@@ -329,7 +330,7 @@ func (*Protocol) Histories(ctx context.Context, a pm.ProtocolArgs, start, end st
 		args = append(args, "^"+end)
 	}
 	var out []string
-	for _, l := range strings.Split(output(ctx, a.Plugin.String("path"), params(a).CommandPath, args...), "\n") {
+	for l := range strings.SplitSeq(output(ctx, a.Plugin.String("path"), params(a).CommandPath, args...), "\n") {
 		if l != "" {
 			out = append(out, l)
 		}
