@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -88,6 +89,9 @@ func (h fakeHost) Call(_ context.Context, fn string, _ ...any) (any, error) {
 }
 func (fakeHost) Notify(context.Context, string, ...any) error { return nil }
 func (fakeHost) Eval(context.Context, string) (any, error) {
+	if runtime.GOOS == "windows" {
+		return []any{"cmd.exe", "/c"}, nil
+	}
 	return []any{"/bin/sh", "-c"}, nil
 }
 func (fakeHost) Cmd(context.Context, string) error { return nil }
@@ -96,8 +100,13 @@ func TestLogFailures(t *testing.T) {
 	logFile := filepath.Join(t.TempDir(), "log.txt")
 	r := &run{e: New(), ctx: context.Background(), logFile: logFile,
 		a: pm.ActionArgs{Host: fakeHost{hookErrors: []any{"boom (function x, line 1)"}}}}
+	// A build that fails, in the shell of the platform ('shell').
+	build := "echo broken >&2; exit 3"
+	if runtime.GOOS == "windows" {
+		build = "echo broken>&2& exit /b 3"
+	}
 	p := pm.Plugin{"name": "cfg.vim", "path": t.TempDir(), "hook_post_update": "throw 'boom'",
-		"extAttrs": map[string]any{"installerBuild": "echo broken >&2; exit 3"}}
+		"extAttrs": map[string]any{"installerBuild": build}}
 	r.callHook("post_update", p)
 	if r.build(p) {
 		t.Error("build: no failure")
@@ -108,7 +117,7 @@ func TestLogFailures(t *testing.T) {
 	}
 	want := "cfg.vim: hook_post_update failed: boom (function x, line 1)\n" +
 		"broken\n" +
-		"cfg.vim: installerBuild failed with exit code 3: echo broken >&2; exit 3\n"
+		"cfg.vim: installerBuild failed with exit code 3: " + build + "\n"
 	if string(b) != want {
 		t.Errorf("log:\n%s\nwant:\n%s", b, want)
 	}
