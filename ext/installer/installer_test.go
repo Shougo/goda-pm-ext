@@ -1,12 +1,14 @@
 package installer
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/Shougo/goda-pm.vim/pm"
+	"github.com/Shougo/goda.vim/sdk"
 )
 
 func TestTimeAgo(t *testing.T) {
@@ -43,5 +45,71 @@ func TestCheckInstalledFiles(t *testing.T) {
 	m := checkInstalledFiles(DefaultParams(), pm.Plugin{"path": dir})
 	if len(m) != 1 || m[0].line != 2 || m[0].column != 6 || m[0].url != "https://example.com/x.zip" {
 		t.Errorf("got %+v", m)
+	}
+}
+
+func TestLogSkipped(t *testing.T) {
+	logFile := filepath.Join(t.TempDir(), "log.txt")
+	r := &run{e: New(), logFile: logFile}
+	frozen := pm.Plugin{"name": "frozen.vim", "extAttrs": map[string]any{"installerFrozen": true}}
+	plain := pm.Plugin{"name": "plain.vim"}
+	got := r.notFrozen([]pm.Plugin{plain, frozen})
+	if len(got) != 1 || got[0].Name() != "plain.vim" {
+		t.Errorf("notFrozen: %v", got)
+	}
+	r.logTargets(got)
+	r.skipped(plain, "no new commits")
+	b, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "frozen.vim: skipped: frozen (installerFrozen)\n" +
+		"Targets: plain.vim\n" +
+		"plain.vim: skipped: no new commits\n"
+	if string(b) != want {
+		t.Errorf("log:\n%s\nwant:\n%s", b, want)
+	}
+}
+
+// fakeHost answers the calls of the hooks and builds.
+type fakeHost struct{ hookErrors []any }
+
+func (fakeHost) Meta() sdk.Meta { return sdk.Meta{} }
+func (h fakeHost) Call(_ context.Context, fn string, _ ...any) (any, error) {
+	switch fn {
+	case "goda_pm#util#_call_hook":
+		return h.hookErrors, nil
+	case "getcwd":
+		return "/", nil
+	case "isdirectory":
+		return int64(0), nil
+	}
+	return nil, nil
+}
+func (fakeHost) Notify(context.Context, string, ...any) error { return nil }
+func (fakeHost) Eval(context.Context, string) (any, error) {
+	return []any{"/bin/sh", "-c"}, nil
+}
+func (fakeHost) Cmd(context.Context, string) error { return nil }
+
+func TestLogFailures(t *testing.T) {
+	logFile := filepath.Join(t.TempDir(), "log.txt")
+	r := &run{e: New(), ctx: context.Background(), logFile: logFile,
+		a: pm.ActionArgs{Host: fakeHost{hookErrors: []any{"boom (function x, line 1)"}}}}
+	p := pm.Plugin{"name": "cfg.vim", "path": t.TempDir(), "hook_post_update": "throw 'boom'",
+		"extAttrs": map[string]any{"installerBuild": "echo broken >&2; exit 3"}}
+	r.callHook("post_update", p)
+	if r.build(p) {
+		t.Error("build: no failure")
+	}
+	b, err := os.ReadFile(logFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "cfg.vim: hook_post_update failed: boom (function x, line 1)\n" +
+		"broken\n" +
+		"cfg.vim: installerBuild failed with exit code 3: echo broken >&2; exit 3\n"
+	if string(b) != want {
+		t.Errorf("log:\n%s\nwant:\n%s", b, want)
 	}
 }

@@ -178,7 +178,7 @@ func (e *Ext) Actions() map[string]pm.Action {
 			if err != nil {
 				return nil, err
 			}
-			checked := r.checkRemotePlugins(notFrozen(plugins))
+			checked := r.checkRemotePlugins(r.notFrozen(plugins))
 			return nil, r.promptAndUpdate(checked, cp)
 		})),
 		"denoCache": e.action("Execute deno cache for plugins", func(r *run) (any, error) {
@@ -224,7 +224,7 @@ func (e *Ext) Actions() map[string]pm.Action {
 				return nil, err
 			}
 			var out []pm.Plugin
-			for _, c := range r.checkRemotePlugins(notFrozen(plugins)) {
+			for _, c := range r.checkRemotePlugins(r.notFrozen(plugins)) {
 				out = append(out, c.plugin)
 			}
 			return list(out), nil
@@ -484,6 +484,7 @@ func (r *run) updatePlugins(plugins []pm.Plugin, rollbacks Rollbacks, allPlugins
 		return nil
 	}
 	r.printMessage("Start: " + time.Now().Format(time.RFC1123))
+	r.logTargets(plugins)
 	latest := r.loadRollbacks("latest")
 	histories := r.loadCheckHistories()
 	var mu sync.Mutex
@@ -500,6 +501,16 @@ func (r *run) updatePlugins(plugins []pm.Plugin, rollbacks Rollbacks, allPlugins
 		}
 	})
 	return r.finalizeUpdate(ups, failed)
+}
+
+// logTargets logs the names of the plugins checked or updated: a plugin
+// missing there is not in the state.
+func (r *run) logTargets(plugins []pm.Plugin) {
+	names := make([]string, len(plugins))
+	for i, p := range plugins {
+		names[i] = p.Name()
+	}
+	r.log("Targets: "+strings.Join(names, " "), false)
 }
 
 func (r *run) noTargetPlugins() {
@@ -519,6 +530,7 @@ func (r *run) updatePlugin(p pm.Plugin, index, max int, latest, rollbacks Rollba
 	}
 	pr, pa, ok := r.a.Protocols.Of(p)
 	if !ok {
+		r.skipped(p, "no protocol for it")
 		return nil, true
 	}
 	oldRev, _ := pr.Revision(r.ctx, pa)
@@ -567,6 +579,7 @@ func (r *run) updatePlugin(p pm.Plugin, index, max int, latest, rollbacks Rollba
 		}
 	}
 	if oldRev != "" && newRev == oldRev {
+		r.skipped(p, "the revision is unchanged: "+newRev)
 		return nil, true
 	}
 	logMessage := r.logMessage(p, pr, pa, oldRev, newRev)
@@ -720,7 +733,10 @@ func (r *run) build(p pm.Plugin) bool {
 	args := append(strings.Fields(sh[1]), b)
 	cmd := exec.CommandContext(r.ctx, sh[0], args...)
 	cmd.Dir = path
-	ok, _ := r.exec(cmd, r.printProgress)
+	ok, code := r.exec(cmd, r.printProgress)
+	if !ok {
+		r.printError(fmt.Sprintf("%s: installerBuild failed with exit code %d: %s", p.Name(), code, b))
+	}
 	return ok
 }
 
@@ -879,7 +895,30 @@ func dateDiffDays(a, b time.Time) int {
 }
 
 func (r *run) printErrorLines(lines ...string) {
-	_, _ = r.a.Host.Call(r.ctx, "goda_pm#util#_error", strings.Join(lines, "\n"))
+	msg := strings.Join(lines, "\n")
+	_, _ = r.a.Host.Call(r.ctx, "goda_pm#util#_error", msg)
+	r.log(msg, true)
+}
+
+// skipped logs why the plugin is not checked or updated, in the log file
+// only: the reasons are too many to show, but are what tells why a plugin
+// was not updated.
+func (r *run) skipped(p pm.Plugin, reason string) {
+	r.log(p.Name()+": skipped: "+reason, false)
+}
+
+// notFrozen are the plugins but the frozen ones (installerFrozen), which
+// are logged as skipped.
+func (r *run) notFrozen(plugins []pm.Plugin) []pm.Plugin {
+	out := notFrozen(plugins)
+	if len(out) < len(plugins) {
+		for _, p := range plugins {
+			if attrs(p).InstallerFrozen {
+				r.skipped(p, "frozen (installerFrozen)")
+			}
+		}
+	}
+	return out
 }
 
 // checkPluginCommits checks the dates of the commits of an update: whether
@@ -992,6 +1031,7 @@ func (r *run) checkRemotePlugins(plugins []pm.Plugin) []*updated {
 		return nil
 	}
 	r.printMessage("Start: " + time.Now().Format(time.RFC1123))
+	r.logTargets(plugins)
 	latest := r.loadRollbacks("latest")
 	histories := r.loadCheckHistories()
 	var mu sync.Mutex
@@ -1024,10 +1064,16 @@ func (r *run) checkRemotePlugins(plugins []pm.Plugin) []*updated {
 func (r *run) checkRemotePlugin(p pm.Plugin, index, max int, latest Rollbacks, histories CheckHistories) (*updated, bool) {
 	r.printProgress(fmt.Sprintf("[%d/%d] %s", index, max, p.Name()))
 	if p.Bool("local") {
+		r.skipped(p, "local plugin")
 		return nil, false
 	}
 	pr, pa, ok := r.a.Protocols.Of(p)
-	if !ok || !isDir(p.String("path")) {
+	if !ok {
+		r.skipped(p, "no protocol for it")
+		return nil, false
+	}
+	if !isDir(p.String("path")) {
+		r.skipped(p, "not installed: "+p.String("path"))
 		return nil, false
 	}
 	cmds, err := pr.CheckRemoteCommands(r.ctx, pa)
@@ -1043,12 +1089,14 @@ func (r *run) checkRemotePlugin(p pm.Plugin, index, max int, latest Rollbacks, h
 		}
 	}
 	if len(logMessage) == 0 {
+		r.skipped(p, "no new commits")
 		return nil, false
 	}
 	url, _ := pr.URL(r.ctx, pa)
 	oldRev, _ := pr.Revision(r.ctx, pa)
 	newRev, _ := pr.RemoteRevision(r.ctx, pa)
 	if newRev == oldRev {
+		r.skipped(p, "the remote revision is the local one: "+oldRev)
 		return nil, false
 	}
 	oldDate, _ := pr.DateFromRevision(r.ctx, pa, oldRev)
@@ -1060,10 +1108,12 @@ func (r *run) checkRemotePlugin(p pm.Plugin, index, max int, latest Rollbacks, h
 	if p.Has("hook_post_check_update") {
 		r.callHook("post_check_update", p, map[string]any{"plugin": p, "oldRev": oldRev, "newRev": newRev})
 		if v, err := r.a.Host.Eval(r.ctx, "g:goda_pm#hook_result"); err == nil && pm.Truthy(v) {
+			r.skipped(p, "refused by hook_post_check_update")
 			return u, false
 		}
 	}
 	if r.checkPluginCommits(pr, pa, latest, histories, p, oldRev, newRev, oldDate, newDate) {
+		r.skipped(p, "refused by the check of its commits")
 		return u, false
 	}
 	return u, true

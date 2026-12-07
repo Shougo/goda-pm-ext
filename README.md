@@ -52,7 +52,11 @@ dpp-ext-installer.
   a rollback file, or `latest`); of `checkNotUpdated`: `names` and `force`
   (update without asking).
 - Params (`extParams.installer`): `checkDiff`, `checkExts`, `logFilePath`,
-  `maxInactiveDays`, `maxProcesses`, `minCommitDays`, `wait`.
+  `maxInactiveDays`, `maxProcesses`, `minCommitDays`, `wait`. The log file
+  (`logFilePath`) has the messages, the plugins of each check or update
+  (`Targets:`), why a plugin is not updated (`name: skipped: reason`), and
+  the hooks and builds that failed (`name: hook_post_update failed: ...`,
+  `name: installerBuild failed with exit code N: ...`).
 - Plugin attrs (`extAttrs`): `installerBuild`, `installerFrozen`,
   `installerMaxInactiveDays`, `installerMinCommitDays`.
 

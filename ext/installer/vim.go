@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/Shougo/goda-pm.vim/pm"
+	"github.com/Shougo/goda.vim/sdk"
 )
 
 // The editor side of the installer: functions of Vim and Neovim, and
@@ -194,8 +195,19 @@ func (r *run) callHook(name string, p pm.Plugin, args ...any) {
 		if s, ok := cwd.(string); ok {
 			defer r.changeDirectory(s)
 		}
-		_, err := r.call("goda_pm#util#_call_hook", name, p.Name(), hookArgs)
-		return err
+		v, err := r.call("goda_pm#util#_call_hook", name, p.Name(), hookArgs)
+		if err != nil {
+			return err
+		}
+		// The hooks that failed, shown already (an older goda-pm.vim
+		// gives none).
+		var errs []string
+		if sdk.Decode(v, &errs) == nil {
+			for _, e := range errs {
+				r.log(fmt.Sprintf("%s: hook_%s failed: %s", p.Name(), name, e), true)
+			}
+		}
+		return nil
 	}()
 	if err != nil {
 		r.printError(fmt.Sprintf("%s: hook_%s: %v", p.Name(), name, err))
