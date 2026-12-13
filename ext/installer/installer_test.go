@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"testing"
 	"time"
 
@@ -120,5 +121,39 @@ func TestLogFailures(t *testing.T) {
 		"cfg.vim: installerBuild failed with exit code 3: " + build + "\n"
 	if string(b) != want {
 		t.Errorf("log:\n%s\nwant:\n%s", b, want)
+	}
+}
+
+// rebuildHost has goda_pm#_rebuild() or not, and records the calls.
+type rebuildHost struct {
+	fakeHost
+	exists bool
+	calls  *[]string
+}
+
+func (h rebuildHost) Eval(_ context.Context, expr string) (any, error) {
+	if expr == "exists('*goda_pm#_rebuild')" {
+		if h.exists {
+			return int64(1), nil
+		}
+		return int64(0), nil
+	}
+	return h.fakeHost.Eval(context.Background(), expr)
+}
+
+func (h rebuildHost) Call(ctx context.Context, fn string, args ...any) (any, error) {
+	*h.calls = append(*h.calls, fn)
+	return h.fakeHost.Call(ctx, fn, args...)
+}
+
+func TestRebuild(t *testing.T) {
+	for _, exists := range []bool{true, false} {
+		var calls []string
+		r := &run{e: New(), ctx: context.Background(),
+			a: pm.ActionArgs{Host: rebuildHost{exists: exists, calls: &calls}}}
+		r.rebuild()
+		if got := slices.Contains(calls, "goda_pm#_rebuild"); got != exists {
+			t.Errorf("goda_pm#_rebuild() exists %v: called %v (%v)", exists, got, calls)
+		}
 	}
 }

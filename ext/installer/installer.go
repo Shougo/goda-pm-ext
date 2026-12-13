@@ -677,10 +677,27 @@ func (r *run) finalizeUpdate(ups []*updated, failed []pm.Plugin) error {
 	if callMakeState && r.a.MakeState != nil {
 		err = r.a.MakeState(r.ctx)
 	}
+	if len(ups) > 0 {
+		r.rebuild()
+	}
 	_ = r.a.Host.Cmd(r.ctx, "redraw")
 	r.printMessage("Done: " + time.Now().Format(time.RFC1123))
 	r.doautocmd("GodaPm:ext:installer:updateDone")
 	return err
+}
+
+// rebuild has the binaries of the goda.vim plugins built again after an
+// update: goda_pm#_rebuild() calls goda#rebuild() of goda.vim once this
+// action is done (it stops the binary of goda-pm too). The users need no
+// hook_post_update for them. Nothing with an older goda-pm.vim, which has
+// no goda_pm#_rebuild().
+func (r *run) rebuild() {
+	if v, err := r.a.Host.Eval(r.ctx, "exists('*goda_pm#_rebuild')"); err != nil || !pm.Truthy(v) {
+		return
+	}
+	if _, err := r.a.Host.Call(r.ctx, "goda_pm#_rebuild"); err != nil {
+		r.printError("goda_pm#_rebuild(): " + err.Error())
+	}
 }
 
 func (r *run) logMessage(p pm.Plugin, pr pm.Protocol, pa pm.ProtocolArgs, oldRev, newRev string) string {

@@ -59,6 +59,10 @@ dpp-ext-installer.
   `name: installerBuild failed with exit code N: ...`).
 - Plugin attrs (`extAttrs`): `installerBuild`, `installerFrozen`,
   `installerMaxInactiveDays`, `installerMinCommitDays`.
+- After an update, the binaries of the goda.vim plugins loaded are built
+  again (`goda#rebuild()` of goda.vim 0.19.0, once the action is done, by
+  `goda_pm#_rebuild()` of goda-pm.vim): they need no `hook_post_update`. A
+  plugin not loaded yet is built when it starts next.
 
 ```vim
 call goda_pm#async_ext_action('installer', 'install')
