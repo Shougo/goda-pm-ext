@@ -306,7 +306,7 @@ func list[T any](s []T) []T {
 func attrs(p pm.Plugin) Attrs {
 	var at Attrs
 	if m, ok := p["extAttrs"].(map[string]any); ok {
-		_ = pm.DecodeParams(m, &at)
+		_ = pm.DecodeAttrs(m, &at)
 	}
 	return at
 }

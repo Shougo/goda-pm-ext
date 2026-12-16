@@ -70,16 +70,16 @@ func New(p Params) *Protocol { return &Protocol{p: p} }
 
 func (*Protocol) Name() string { return "git" }
 
-func (g *Protocol) params(a pm.ProtocolArgs) Params {
+func (g *Protocol) params(a pm.ProtocolArgs) (Params, error) {
 	p := params.Over(g.p, DefaultParams())
-	_ = pm.DecodeParams(a.Params, &p)
-	return p
+	err := pm.DecodeParams(a.Params, &p)
+	return p, err
 }
 
 func attrs(p pm.Plugin) Attrs {
 	var at Attrs
 	if m, ok := p["protocolAttrs"].(map[string]any); ok {
-		_ = pm.DecodeParams(m, &at)
+		_ = pm.DecodeAttrs(m, &at)
 	}
 	return at
 }
@@ -114,7 +114,10 @@ func (g *Protocol) Detect(ctx context.Context, a pm.ProtocolArgs) (pm.Plugin, er
 }
 
 func (g *Protocol) URL(_ context.Context, a pm.ProtocolArgs) (string, error) {
-	p := g.params(a)
+	p, err := g.params(a)
+	if err != nil {
+		return "", err
+	}
 	return GitURL(a.Plugin.String("repo"), p.DefaultHubSite, p.DefaultProtocol), nil
 }
 
@@ -175,7 +178,10 @@ func (g *Protocol) SyncCommands(ctx context.Context, a pm.ProtocolArgs) ([]pm.Co
 	if a.Plugin.String("repo") == "" || path == "" {
 		return nil, nil
 	}
-	p := g.params(a)
+	p, err := g.params(a)
+	if err != nil {
+		return nil, err
+	}
 	init := initArgs(p)
 	if st, err := os.Stat(path); err == nil && st.IsDir() {
 		cmds := []pm.Command{{Command: p.CommandPath, Args: append(slices.Clip(init), "fetch")}}
@@ -212,7 +218,11 @@ func (g *Protocol) RollbackCommands(_ context.Context, a pm.ProtocolArgs, rev st
 	if a.Plugin.String("repo") == "" || a.Plugin.String("path") == "" {
 		return nil, nil
 	}
-	return []pm.Command{{Command: g.params(a).CommandPath, Args: []string{"reset", "--hard", rev}}}, nil
+	p, err := g.params(a)
+	if err != nil {
+		return nil, err
+	}
+	return []pm.Command{{Command: p.CommandPath, Args: []string{"reset", "--hard", rev}}}, nil
 }
 
 // ready is whether the plugin is a git repository.
@@ -224,7 +234,11 @@ func (g *Protocol) DiffCommands(_ context.Context, a pm.ProtocolArgs, oldRev, ne
 	if !ready(a) {
 		return nil, nil
 	}
-	return []pm.Command{{Command: g.params(a).CommandPath,
+	p, err := g.params(a)
+	if err != nil {
+		return nil, err
+	}
+	return []pm.Command{{Command: p.CommandPath,
 		Args: []string{"diff", oldRev + ".." + newRev, "--", "doc", "README", "README.md"}}}, nil
 }
 
@@ -232,7 +246,10 @@ func (g *Protocol) LogCommands(ctx context.Context, a pm.ProtocolArgs, oldRev, n
 	if oldRev == "" || newRev == "" || !ready(a) {
 		return nil, nil
 	}
-	p := g.params(a)
+	p, err := g.params(a)
+	if err != nil {
+		return nil, err
+	}
 	base := output(ctx, a.Plugin.String("path"), p.CommandPath, "merge-base", oldRev, newRev)
 	notAncestor := base == oldRev
 	rng := oldRev + "^.." + newRev
@@ -247,7 +264,10 @@ func (g *Protocol) RevisionLockCommands(ctx context.Context, a pm.ProtocolArgs) 
 	if !ready(a) {
 		return nil, nil
 	}
-	p := g.params(a)
+	p, err := g.params(a)
+	if err != nil {
+		return nil, err
+	}
 	path := a.Plugin.String("path")
 	rev := a.Plugin.String("rev")
 	if strings.Contains(rev, "*") {
@@ -266,7 +286,11 @@ func (g *Protocol) ChangesCountCommands(_ context.Context, a pm.ProtocolArgs, ol
 	if !ready(a) {
 		return nil, nil
 	}
-	return []pm.Command{{Command: g.params(a).CommandPath, Args: []string{"rev-list", "--count", oldRev + ".." + newRev}}}, nil
+	p, err := g.params(a)
+	if err != nil {
+		return nil, err
+	}
+	return []pm.Command{{Command: p.CommandPath, Args: []string{"rev-list", "--count", oldRev + ".." + newRev}}}, nil
 }
 
 var sha1Re = regexp.MustCompile(`^[0-9a-f]{40}$`)
@@ -276,7 +300,10 @@ func (g *Protocol) Revision(ctx context.Context, a pm.ProtocolArgs) (string, err
 	if a.Plugin.String("repo") == "" || path == "" {
 		return "", nil
 	}
-	p := g.params(a)
+	p, err := g.params(a)
+	if err != nil {
+		return "", err
+	}
 	if head := firstLine(output(ctx, path, p.CommandPath, "rev-parse", "--verify", "HEAD")); head != "" {
 		return head, nil
 	}
@@ -298,7 +325,10 @@ func (g *Protocol) RemoteRevision(ctx context.Context, a pm.ProtocolArgs) (strin
 	if !ready(a) {
 		return "", nil
 	}
-	p := g.params(a)
+	p, err := g.params(a)
+	if err != nil {
+		return "", err
+	}
 	path := a.Plugin.String("path")
 	rev := a.Plugin.String("rev")
 	if rev == "" {
@@ -316,7 +346,10 @@ func (g *Protocol) DateFromRevision(ctx context.Context, a pm.ProtocolArgs, rev 
 	if rev == "" || !ready(a) {
 		return time.Time{}, nil
 	}
-	p := g.params(a)
+	p, err := g.params(a)
+	if err != nil {
+		return time.Time{}, err
+	}
 	out := firstLine(output(ctx, a.Plugin.String("path"), p.CommandPath, "show", "-s", "--format=%ct", rev))
 	sec, err := strconv.ParseInt(out, 10, 64)
 	if err != nil {
@@ -337,7 +370,11 @@ func (g *Protocol) Histories(ctx context.Context, a pm.ProtocolArgs, start, end 
 		args = append(args, "^"+end)
 	}
 	var out []string
-	for l := range strings.SplitSeq(output(ctx, a.Plugin.String("path"), g.params(a).CommandPath, args...), "\n") {
+	p, err := g.params(a)
+	if err != nil {
+		return nil, err
+	}
+	for l := range strings.SplitSeq(output(ctx, a.Plugin.String("path"), p.CommandPath, args...), "\n") {
 		if l != "" {
 			out = append(out, l)
 		}
@@ -349,7 +386,10 @@ func (g *Protocol) CheckRemoteCommands(_ context.Context, a pm.ProtocolArgs) ([]
 	if !ready(a) {
 		return nil, nil
 	}
-	p := g.params(a)
+	p, err := g.params(a)
+	if err != nil {
+		return nil, err
+	}
 	remote := p.DefaultRemote
 	return []pm.Command{
 		{Command: p.CommandPath, Args: []string{"fetch", remote, "--tags"}},

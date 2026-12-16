@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"slices"
 	"testing"
 
@@ -29,7 +30,10 @@ func TestGitURL(t *testing.T) {
 
 func TestNewParams(t *testing.T) {
 	g := New(Params{CloneDepth: 1, EnableSSLVerify: new(false)})
-	p := g.params(pm.ProtocolArgs{Params: pm.Params{"commandPath": "git2"}})
+	p, err := g.params(pm.ProtocolArgs{Params: pm.Params{"commandPath": "git2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	// The zero fields are the defaults.
 	if p.CloneDepth != 1 || p.CommandPath != "git2" || p.DefaultHubSite != "github.com" || *p.EnableSSLVerify {
 		t.Errorf("params %+v", p)
@@ -37,7 +41,10 @@ func TestNewParams(t *testing.T) {
 	if !slices.Contains(initArgs(p), "http.sslVerify=false") {
 		t.Errorf("initArgs %q", initArgs(p))
 	}
-	if p := (&Protocol{}).params(pm.ProtocolArgs{}); slices.Contains(initArgs(p), "http.sslVerify=false") || p.CommandPath != "git" {
-		t.Errorf("the defaults %+v", p)
+	if p, err := (&Protocol{}).params(pm.ProtocolArgs{}); err != nil || slices.Contains(initArgs(p), "http.sslVerify=false") || p.CommandPath != "git" {
+		t.Errorf("the defaults %+v %v", p, err)
+	}
+	if _, err := g.URL(context.Background(), pm.ProtocolArgs{Params: pm.Params{"cloneDepht": 1}}); err == nil {
+		t.Error("an unknown param is accepted")
 	}
 }
