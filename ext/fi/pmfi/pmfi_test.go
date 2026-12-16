@@ -31,7 +31,7 @@ func (h *host) Notify(_ context.Context, fn string, args ...any) error {
 func TestSource(t *testing.T) {
 	h := &host{}
 	var items []fi.Item
-	err := New().Gather(context.Background(), h, fi.GatherArgs{SourceParams: fi.Params{}}, func(it []fi.Item) error {
+	err := New(Params{}).Gather(context.Background(), h, fi.GatherArgs{SourceParams: fi.Params{}}, func(it []fi.Item) error {
 		items = append(items, it...)
 		return nil
 	})
@@ -48,7 +48,7 @@ func TestSource(t *testing.T) {
 	}
 
 	items = nil
-	err = New().Gather(context.Background(), h, fi.GatherArgs{SourceParams: fi.Params{"names": []any{"foo.vim"}}},
+	err = New(Params{}).Gather(context.Background(), h, fi.GatherArgs{SourceParams: fi.Params{"names": []any{"foo.vim"}}},
 		func(it []fi.Item) error {
 			items = append(items, it...)
 			return nil
@@ -57,7 +57,7 @@ func TestSource(t *testing.T) {
 		t.Fatalf("names: %+v %v", items, err)
 	}
 
-	if _, err := New().Actions()["update"].Run(context.Background(), h, fi.ActionArgs{Items: items}); err != nil {
+	if _, err := New(Params{}).Actions()["update"].Run(context.Background(), h, fi.ActionArgs{Items: items}); err != nil {
 		t.Fatal(err)
 	}
 	if len(h.notified) != 1 || h.notified[0] != "goda_pm#async_ext_action[installer update map[names:[foo.vim]]]" {

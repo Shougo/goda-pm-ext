@@ -24,6 +24,8 @@ import (
 
 	"github.com/Shougo/goda-pm.vim/pm"
 	"github.com/Shougo/goda.vim/sdk"
+
+	"github.com/Shougo/goda-pm-ext/ext/internal/params"
 )
 
 // Params are the ext params (extParams.installer), as dpp-ext-installer's.
@@ -86,6 +88,8 @@ type CheckParams struct {
 
 // Ext is the ext "installer".
 type Ext struct {
+	// p are the params of New.
+	p    Params
 	busy sync.Mutex
 
 	mu         sync.Mutex
@@ -96,8 +100,10 @@ type Ext struct {
 	logFileMu  sync.Mutex
 }
 
-// New returns the ext, to add to the builder.
-func New() *Ext { return &Ext{} }
+// New returns the ext with p, its params in the binary, over DefaultParams
+// (the zero fields of p are the defaults), to add to the builder: the
+// extParams of the options go over them.
+func New(p Params) *Ext { return &Ext{p: p} }
 
 func (*Ext) Name() string { return "installer" }
 
@@ -118,7 +124,7 @@ type run struct {
 }
 
 func (e *Ext) newRun(ctx context.Context, a pm.ActionArgs) (*run, error) {
-	p := DefaultParams()
+	p := params.Over(e.p, DefaultParams())
 	if err := pm.DecodeParams(a.ExtParams, &p); err != nil {
 		return nil, err
 	}

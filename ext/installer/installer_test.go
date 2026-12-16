@@ -52,7 +52,7 @@ func TestCheckInstalledFiles(t *testing.T) {
 
 func TestLogSkipped(t *testing.T) {
 	logFile := filepath.Join(t.TempDir(), "log.txt")
-	r := &run{e: New(), logFile: logFile}
+	r := &run{e: New(Params{}), logFile: logFile}
 	frozen := pm.Plugin{"name": "frozen.vim", "extAttrs": map[string]any{"installerFrozen": true}}
 	plain := pm.Plugin{"name": "plain.vim"}
 	got := r.notFrozen([]pm.Plugin{plain, frozen})
@@ -99,7 +99,7 @@ func (fakeHost) Cmd(context.Context, string) error { return nil }
 
 func TestLogFailures(t *testing.T) {
 	logFile := filepath.Join(t.TempDir(), "log.txt")
-	r := &run{e: New(), ctx: context.Background(), logFile: logFile,
+	r := &run{e: New(Params{}), ctx: context.Background(), logFile: logFile,
 		a: pm.ActionArgs{Host: fakeHost{hookErrors: []any{"boom (function x, line 1)"}}}}
 	// A build that fails, in the shell of the platform ('shell').
 	build := "echo broken >&2; exit 3"
@@ -149,11 +149,23 @@ func (h rebuildHost) Call(ctx context.Context, fn string, args ...any) (any, err
 func TestRebuild(t *testing.T) {
 	for _, exists := range []bool{true, false} {
 		var calls []string
-		r := &run{e: New(), ctx: context.Background(),
+		r := &run{e: New(Params{}), ctx: context.Background(),
 			a: pm.ActionArgs{Host: rebuildHost{exists: exists, calls: &calls}}}
 		r.rebuild()
 		if got := slices.Contains(calls, "goda_pm#_rebuild"); got != exists {
 			t.Errorf("goda_pm#_rebuild() exists %v: called %v (%v)", exists, got, calls)
 		}
+	}
+}
+
+func TestNewParams(t *testing.T) {
+	r, err := New(Params{MaxProcesses: 2, CheckExts: []string{"exe"}}).newRun(context.Background(),
+		pm.ActionArgs{ExtParams: pm.Params{"wait": 10}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The zero fields are the defaults.
+	if p := r.params; p.MaxProcesses != 2 || p.Wait != 10 || p.MaxInactiveDays != 180 || !slices.Equal(p.CheckExts, []string{"exe"}) {
+		t.Errorf("params %+v", p)
 	}
 }

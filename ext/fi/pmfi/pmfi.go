@@ -7,7 +7,7 @@
 //
 //	import "github.com/Shougo/goda-pm-ext/ext/fi/pmfi"
 //
-//	b.AddSource(pmfi.New())
+//	b.AddSource(pmfi.New(pmfi.Params{}))
 package pmfi
 
 import (
@@ -20,6 +20,8 @@ import (
 	"github.com/Shougo/goda-fi.vim/fi"
 	"github.com/Shougo/goda-pm.vim/pm"
 	"github.com/Shougo/goda.vim/sdk"
+
+	"github.com/Shougo/goda-pm-ext/ext/internal/params"
 )
 
 // Params are the source params (sourceParams.goda_pm).
@@ -37,10 +39,11 @@ type ActionData struct {
 }
 
 // Source is the source "goda_pm".
-type Source struct{}
+type Source struct{ p Params }
 
-// New returns the source, to add to the builder of goda-fi.
-func New() Source { return Source{} }
+// New returns the source with p, to add to the builder of goda-fi; the
+// source params of the options go over them.
+func New(p Params) Source { return Source{p} }
 
 func (Source) Name() string { return "goda_pm" }
 func (Source) Kind() string { return "file" }
@@ -63,8 +66,8 @@ func Plugins(ctx context.Context, h sdk.Host) ([]pm.Plugin, error) {
 	return out, nil
 }
 
-func (Source) Gather(ctx context.Context, h sdk.Host, a fi.GatherArgs, emit func([]fi.Item) error) error {
-	var p Params
+func (s Source) Gather(ctx context.Context, h sdk.Host, a fi.GatherArgs, emit func([]fi.Item) error) error {
+	p := params.Over(s.p, Params{})
 	if err := fi.Decode(a.SourceParams, &p); err != nil {
 		return err
 	}

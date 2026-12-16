@@ -14,6 +14,16 @@ import (
 )
 ```
 
+The protocol git and the ext installer take their params in New: those of
+the binary, over the defaults (a zero field is the default); the
+protocolParams and the extParams of the options go over them:
+
+```go
+b.AddProtocol(git.New(git.Params{CloneDepth: 1}))
+b.AddProtocol(http.New())
+b.AddExt(installer.New(installer.Params{MaxProcesses: 8}))
+```
+
 The lazy loading is
 [goda-pm-ext-lazy.vim](https://github.com/Shougo/goda-pm-ext-lazy.vim): it
 has Vim script.
@@ -89,5 +99,5 @@ plugins, as items of the kind `file`, with the actions `browse` and `update`.
 Add it in your configuration of goda-fi:
 
 ```go
-b.AddSource(pmfi.New())
+b.AddSource(pmfi.New(pmfi.Params{}))
 ```
