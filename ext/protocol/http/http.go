@@ -73,7 +73,7 @@ func (h *Protocol) URL(_ context.Context, a pm.ProtocolArgs) (string, error) {
 }
 
 // download is the content of u: it is downloaded once for an install or an
-// update (Revision, then SyncCommands).
+// update (RemoteRevision, then SyncCommands).
 func (h *Protocol) download(ctx context.Context, u string) ([]byte, error) {
 	h.mu.Lock()
 	if b, ok := h.cache[u]; ok {
@@ -112,8 +112,25 @@ func (h *Protocol) forget(u string) {
 	h.mu.Unlock()
 }
 
-// Revision is the SHA-1 of what the URL has.
+// revisionFile, in the directory of a plugin, has the SHA-1 of what is
+// installed there.
+const revisionFile = ".goda-pm-revision"
+
+// Revision is the SHA-1 of what is installed, "" when it is not. For what
+// was installed without a record of it, it is that of what the URL has.
 func (h *Protocol) Revision(ctx context.Context, a pm.ProtocolArgs) (string, error) {
+	dest := a.Plugin.String("path")
+	if _, err := os.Stat(dest); err != nil {
+		return "", nil
+	}
+	if b, err := os.ReadFile(filepath.Join(dest, revisionFile)); err == nil {
+		return strings.TrimSpace(string(b)), nil
+	}
+	return h.RemoteRevision(ctx, a)
+}
+
+// RemoteRevision is the SHA-1 of what the URL has.
+func (h *Protocol) RemoteRevision(ctx context.Context, a pm.ProtocolArgs) (string, error) {
 	u := NormalizeURL(a.Plugin.String("repo"), "")
 	if u == "" {
 		return "unknown", nil
@@ -126,10 +143,6 @@ func (h *Protocol) Revision(ctx context.Context, a pm.ProtocolArgs) (string, err
 	return hex.EncodeToString(sum[:]), nil
 }
 
-func (h *Protocol) RemoteRevision(ctx context.Context, a pm.ProtocolArgs) (string, error) {
-	return h.Revision(ctx, a)
-}
-
 func (h *Protocol) SyncCommands(ctx context.Context, a pm.ProtocolArgs) ([]pm.Command, error) {
 	repo := a.Plugin.String("repo")
 	dest := a.Plugin.String("path")
@@ -139,7 +152,7 @@ func (h *Protocol) SyncCommands(ctx context.Context, a pm.ProtocolArgs) ([]pm.Co
 	u := NormalizeURL(repo, "")
 	// Downloaded again: what the URL has now.
 	h.forget(u)
-	rev, _ := h.Revision(ctx, a)
+	rev, _ := h.RemoteRevision(ctx, a)
 	if rev != a.Plugin.String("rev") {
 		h.forget(u)
 		return []pm.Command{{Func: func(context.Context, func(string)) error {
@@ -158,9 +171,14 @@ func (h *Protocol) SyncCommands(ctx context.Context, a pm.ProtocolArgs) ([]pm.Co
 			return err
 		}
 		if !LooksLikeArchive(u) {
-			return os.WriteFile(filepath.Join(dest, path.Base(mustURL(u).Path)), b, 0o644)
+			err = os.WriteFile(filepath.Join(dest, path.Base(mustURL(u).Path)), b, 0o644)
+		} else {
+			err = Extract(b, mustURL(u).Path, dest)
 		}
-		return Extract(b, mustURL(u).Path, dest)
+		if err != nil {
+			return err
+		}
+		return os.WriteFile(filepath.Join(dest, revisionFile), []byte(rev+"\n"), 0o644)
 	}}}, nil
 }
 

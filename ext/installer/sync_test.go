@@ -1,8 +1,14 @@
 package installer_test
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +19,7 @@ import (
 
 	"github.com/Shougo/goda-pm-ext/ext/installer"
 	"github.com/Shougo/goda-pm-ext/ext/protocol/git"
+	httpproto "github.com/Shougo/goda-pm-ext/ext/protocol/http"
 	"github.com/Shougo/goda-pm.vim/pm"
 	"github.com/Shougo/goda.vim/sdk"
 )
@@ -64,7 +71,7 @@ func (*syncHost) Cmd(context.Context, string) error { return nil }
 func (h *syncHost) run(t *testing.T, action, name string) string {
 	t.Helper()
 	s, err := pm.New().AddExt(installer.New(installer.Params{})).
-		AddProtocol(git.New(git.Params{})).
+		AddProtocol(git.New(git.Params{})).AddProtocol(&httpproto.Protocol{}).
 		SetConfig(func(context.Context, *pm.ConfigArgs) (*pm.ConfigReturn, error) {
 			return &pm.ConfigReturn{}, nil
 		}).Server()
@@ -159,5 +166,40 @@ func TestUpdateRev(t *testing.T) {
 	}
 	if strings.Contains(said, "Failed plugins") {
 		t.Errorf("%s", said)
+	}
+}
+
+// The hooks of a plugin of the protocol http are called when it is
+// installed, and when its rev is changed.
+func TestInstallHTTP(t *testing.T) {
+	archive := func(name string) []byte {
+		var b bytes.Buffer
+		w := zip.NewWriter(&b)
+		f, _ := w.Create("plug/" + name)
+		_, _ = f.Write([]byte(name))
+		w.Close()
+		return b.Bytes()
+	}
+	var data []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(data) }))
+	defer srv.Close()
+	path := filepath.Join(t.TempDir(), "plug")
+	for _, tt := range []struct{ action, name string }{{"install", "one"}, {"update", "two"}} {
+		data = archive(tt.name)
+		sum := sha1.Sum(data)
+		h := &syncHost{base: t.TempDir(), plugins: []any{map[string]any{"name": "plug", "path": path,
+			"repo": srv.URL + "/plug.zip", "protocol": "http", "rev": hex.EncodeToString(sum[:]),
+			"hook_post_update": "echo"}}}
+		said := h.run(t, tt.action, "plug")
+		if _, err := os.Stat(filepath.Join(path, tt.name)); err != nil {
+			t.Fatalf("%s: %v\n%s", tt.action, err, said)
+		}
+		if !strings.Contains(said, "post_update") {
+			t.Errorf("%s: hook_post_update is not called:\n%s", tt.action, said)
+		}
+		// Again: nothing changed.
+		if said := h.run(t, "update", "plug"); strings.Contains(said, "post_update") {
+			t.Errorf("%s again: hook_post_update is called:\n%s", tt.action, said)
+		}
 	}
 }

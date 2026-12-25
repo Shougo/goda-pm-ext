@@ -46,7 +46,8 @@ local plugin. The plugins go in `{base-path}/repos/{host}/{user}/{name}`.
 
 `ext/protocol/http`: a file or an archive (zip, tar.gz, tar.bz2) on the web,
 as dpp-protocol-http: `rev` is the SHA-1 of what is downloaded. goda-pm
-downloads and extracts it itself (no curl, unzip nor tar is needed).
+downloads and extracts it itself (no curl, unzip nor tar is needed). The
+SHA-1 of what is installed is in `.goda-pm-revision` of its directory.
 
 ## Exts
 
