@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +29,7 @@ import (
 type syncHost struct {
 	base    string
 	plugins []any
+	options map[string]any
 	done    chan string
 
 	mu   sync.Mutex
@@ -62,6 +64,9 @@ func (h *syncHost) Notify(_ context.Context, fn string, args ...any) error {
 func (h *syncHost) Eval(_ context.Context, expr string) (any, error) {
 	if strings.HasPrefix(expr, "#{base_path") {
 		return map[string]any{"base_path": h.base, "name": "test"}, nil
+	}
+	if strings.HasPrefix(expr, "get(g:goda_pm.state, 'options'") {
+		return h.options, nil
 	}
 	return nil, nil
 }
@@ -134,15 +139,21 @@ func TestReinstallLocal(t *testing.T) {
 	}
 }
 
-// A plugin of the revision of a tag is updated, when its branch is not main.
+// A plugin of a revision (a tag, a pattern of tags, a commit) is installed
+// and updated, when its branch is not main, also with a cloneDepth.
 func TestUpdateRev(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip(err)
 	}
-	remote, base := t.TempDir(), t.TempDir()
+	remote := t.TempDir()
+	// (file://: a clone of a path has no depth.)
+	url := "file://" + filepath.ToSlash(remote)
+	if runtime.GOOS == "windows" {
+		url = "file:///" + filepath.ToSlash(remote)
+	}
 	for i, kv := range [][2]string{
 		{"user.name", "t"}, {"user.email", "t@example.com"}, {"commit.gpgsign", "false"},
-		{"url." + filepath.ToSlash(remote) + ".insteadOf", "https://github.com/u/plug.git"},
+		{"url." + url + ".insteadOf", "https://github.com/u/plug.git"},
 	} {
 		t.Setenv(fmt.Sprintf("GIT_CONFIG_KEY_%d", i), kv[0])
 		t.Setenv(fmt.Sprintf("GIT_CONFIG_VALUE_%d", i), kv[1])
@@ -151,21 +162,42 @@ func TestUpdateRev(t *testing.T) {
 	gitRun(t, remote, "init", "-q", "-b", "master")
 	commit(t, remote, "one")
 	gitRun(t, remote, "tag", "v1.0")
-	path := filepath.Join(base, "plug")
-	h := &syncHost{base: base, plugins: []any{map[string]any{"name": "plug", "path": path,
-		"repo": "u/plug", "protocol": "git", "rev": "v*"}}}
-	said := h.run(t, "install", "plug")
-	if got := gitRun(t, path, "describe", "--tags"); got != "v1.0" {
-		t.Fatalf("installed %s\n%s", got, said)
+	commit(t, remote, "between")
+	type plugin struct {
+		h         *syncHost
+		old, next string // the revs
+	}
+	first := gitRun(t, remote, "rev-parse", "v1.0")
+	var plugins []plugin
+	for _, depth := range []int{0, 1} {
+		for _, rev := range [][2]string{{"v*", "v*"}, {"v1.0", "v2.0"}, {first, "v2.0"}} {
+			base := t.TempDir()
+			h := &syncHost{base: base, plugins: []any{map[string]any{"name": "plug",
+				"path": filepath.Join(base, "plug"), "repo": "u/plug", "protocol": "git", "rev": rev[0]}},
+				options: map[string]any{"protocolParams": map[string]any{"git": map[string]any{"cloneDepth": depth}}}}
+			plugins = append(plugins, plugin{h, rev[0], rev[1]})
+		}
+	}
+	check := func(p plugin, action, want string) {
+		t.Helper()
+		said := p.h.run(t, action, "plug")
+		dir := filepath.Join(p.h.base, "plug")
+		if _, err := os.Stat(dir); err != nil {
+			t.Errorf("%s %v: %v\n%s", action, p.h.options, err, said)
+			return
+		}
+		if got := gitRun(t, dir, "describe", "--tags"); got != want || strings.Contains(said, "Failed plugins") {
+			t.Errorf("%s %s %v: at %s, want %s\n%s", action, p.old, p.h.options, got, want, said)
+		}
+	}
+	for _, p := range plugins {
+		check(p, "install", "v1.0")
 	}
 	commit(t, remote, "two")
 	gitRun(t, remote, "tag", "v2.0")
-	said = h.run(t, "update", "plug")
-	if got := gitRun(t, path, "describe", "--tags"); got != "v2.0" {
-		t.Errorf("updated to %s", got)
-	}
-	if strings.Contains(said, "Failed plugins") {
-		t.Errorf("%s", said)
+	for _, p := range plugins {
+		p.h.plugins[0].(map[string]any)["rev"] = p.next
+		check(p, "update", "v2.0")
 	}
 }
 

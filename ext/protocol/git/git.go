@@ -21,7 +21,8 @@ import (
 // Params are the protocol params (protocolParams.git), as
 // dpp-protocol-git's.
 type Params struct {
-	// CloneDepth is the depth of a clone (all of the history when 0).
+	// CloneDepth is the depth of a clone (all of the history when 0, and
+	// for a plugin with a rev).
 	CloneDepth int `json:"cloneDepth"`
 	// CommandPath is the git command.
 	CommandPath string `json:"commandPath"`
@@ -199,11 +200,10 @@ func (g *Protocol) SyncCommands(ctx context.Context, a pm.ProtocolArgs) ([]pm.Co
 	if p.EnablePartialClone {
 		args = append(args, "--filter=blob:none")
 	}
-	if p.CloneDepth > 0 {
+	if p.CloneDepth > 0 && a.Plugin.String("rev") == "" {
+		// (With a rev, all of the history: a clone of a depth has neither
+		// the other tags nor the commits.)
 		args = append(args, "--depth="+strconv.Itoa(p.CloneDepth))
-		if rev := a.Plugin.String("rev"); rev != "" {
-			args = append(args, "--branch", rev)
-		}
 	}
 	url, _ := g.URL(ctx, a)
 	args = append(args, url, path)

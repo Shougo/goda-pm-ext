@@ -40,6 +40,8 @@ local plugin. The plugins go in `{base-path}/repos/{host}/{user}/{name}`.
   `defaultHubSite`, `defaultProtocol`, `defaultRemote`,
   `enableCredentialHelper`, `enablePartialClone`, `enableSSLVerify`,
   `pullArgs`.
+- `cloneDepth` is not for the plugins with `rev`: they are cloned with all of
+  their history, to go to another tag or commit.
 - Plugin attrs (`protocolAttrs`): `gitDefaultBranch`, `gitRemote`.
 
 ### http
