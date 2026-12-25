@@ -48,3 +48,16 @@ func TestNewParams(t *testing.T) {
 		t.Error("an unknown param is accepted")
 	}
 }
+
+func TestDetectBrowseURL(t *testing.T) {
+	for repo, want := range map[string]string{
+		"git@git.sr.ht:~user/name":  "https://git.sr.ht/~user/name",
+		"git@github.com:user/name":  "https://github.com/user/name",
+		"https://git.sr.ht/~u/name": "https://git.sr.ht/~u/name",
+	} {
+		got, err := New(Params{}).Detect(t.Context(), pm.ProtocolArgs{Plugin: pm.Plugin{"repo": repo}})
+		if err != nil || got.String("url") != want {
+			t.Errorf("%s: got %q %v, want %q", repo, got.String("url"), err, want)
+		}
+	}
+}

@@ -25,6 +25,8 @@ func TestTimeAgo(t *testing.T) {
 		{time.Hour, "1 hour ago"},
 		{3 * 24 * time.Hour, "3 days ago"},
 		{60 * 24 * time.Hour, "2 months ago"},
+		{362 * 24 * time.Hour, "11 months ago"},
+		{365 * 24 * time.Hour, "1 year ago"},
 		{800 * 24 * time.Hour, "2 years ago"},
 	}
 	for _, tt := range tests {

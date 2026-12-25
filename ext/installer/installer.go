@@ -272,6 +272,11 @@ func (e *Ext) Actions() map[string]pm.Action {
 			}
 			rollbacks := r.loadRollbacks(ip.Rollback)
 			for _, p := range plugins {
+				// Only what the update installs again: the directory of a
+				// local plugin is the user's own.
+				if _, _, ok := r.a.Protocols.Of(p); !ok || p.Bool("local") {
+					continue
+				}
 				if path := p.String("path"); isDir(path) {
 					if err := os.RemoveAll(path); err != nil {
 						r.printError(fmt.Sprintf("Failed to remove plugin directory: %s: %v", path, err))
@@ -540,7 +545,9 @@ func (r *run) updatePlugin(p pm.Plugin, index, max int, latest, rollbacks Rollba
 		return nil, true
 	}
 	oldRev, _ := pr.Revision(r.ctx, pa)
-	if rev := p.String("rev"); rev != "" {
+	if p.String("rev") != "" {
+		// Back to the branch: a pull needs one, and rev may be a tag or a
+		// commit.
 		q := p.Clone()
 		q["rev"] = ""
 		r.revisionLock(pr, r.a.Protocols.Args(p.String("protocol"), q))
@@ -624,8 +631,9 @@ func commandName(c pm.Command) string {
 	return c.Command
 }
 
+// revisionLock has the plugin at its rev (at its branch without one).
 func (r *run) revisionLock(pr pm.Protocol, pa pm.ProtocolArgs) {
-	if !isDir(pa.Plugin.String("path")) || pa.Plugin.String("rev") == "" {
+	if !isDir(pa.Plugin.String("path")) {
 		return
 	}
 	cmds, err := pr.RevisionLockCommands(r.ctx, pa)
@@ -902,8 +910,8 @@ func TimeAgo(t, now time.Time) string {
 		return unit(sec/3600, "hour")
 	case sec/86400 < 30:
 		return unit(sec/86400, "day")
-	case sec/86400/30 < 12:
-		return unit(sec/86400/30, "month")
+	case sec/86400 < 365:
+		return unit(min(sec/86400/30, 11), "month")
 	}
 	return unit(sec/86400/365, "year")
 }

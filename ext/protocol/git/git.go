@@ -108,7 +108,7 @@ func (g *Protocol) Detect(ctx context.Context, a pm.ProtocolArgs) (pm.Plugin, er
 	dir = regexp.MustCompile(`https:/+|^git@`).ReplaceAllString(dir, "")
 	dir = strings.Replace(dir, ":", "/", 1)
 	browse := regexp.MustCompile(`^git@github.com:`).ReplaceAllString(url, "https://github.com/")
-	browse = regexp.MustCompile(`^git@git.sr.ht:`).ReplaceAllString(browse, "https://git.sr.ht")
+	browse = regexp.MustCompile(`^git@git.sr.ht:`).ReplaceAllString(browse, "https://git.sr.ht/")
 	browse = strings.TrimSuffix(browse, ".git")
 	return pm.Plugin{"path": a.BasePath + "/repos/" + dir, "url": browse}, nil
 }
@@ -186,12 +186,8 @@ func (g *Protocol) SyncCommands(ctx context.Context, a pm.ProtocolArgs) ([]pm.Co
 	if st, err := os.Stat(path); err == nil && st.IsDir() {
 		cmds := []pm.Command{{Command: p.CommandPath, Args: append(slices.Clip(init), "fetch")}}
 		if p.CloneDepth <= 0 {
-			remote := attrs(a.Plugin).GitRemote
-			if remote == "" {
-				remote = p.DefaultRemote
-			}
 			cmds = append(cmds, pm.Command{Command: p.CommandPath,
-				Args: append(slices.Clip(init), "remote", "set-head", remote, "-a")})
+				Args: append(slices.Clip(init), "remote", "set-head", remoteName(a.Plugin, p), "-a")})
 		}
 		cmds = append(cmds,
 			pm.Command{Command: p.CommandPath, Args: append(slices.Clip(init), p.PullArgs...)},
@@ -269,14 +265,15 @@ func (g *Protocol) RevisionLockCommands(ctx context.Context, a pm.ProtocolArgs) 
 		return nil, err
 	}
 	path := a.Plugin.String("path")
-	rev := a.Plugin.String("rev")
-	if strings.Contains(rev, "*") {
-		rev = firstLine(output(ctx, path, p.CommandPath, "tag", rev, "--list", "--sort", "-version:refname"))
-	}
+	rev := revision(ctx, a, p)
 	if rev == "" {
 		rev = firstLine(output(ctx, path, p.CommandPath, "symbolic-ref", "--short", "HEAD"))
 		if rev == "" || strings.HasPrefix(rev, "fatal: ") {
-			rev = defaultBranchName(a.Plugin)
+			// HEAD is detached: at a tag or a commit.
+			rev = attrs(a.Plugin).GitDefaultBranch
+			if rev == "" {
+				rev = defaultBranch(ctx, a, p)
+			}
 		}
 	}
 	return []pm.Command{{Command: p.CommandPath, Args: []string{"checkout", "--quiet", "--guess", rev, "--"}}}, nil
@@ -312,7 +309,7 @@ func (g *Protocol) Revision(ctx context.Context, a pm.ProtocolArgs) (string, err
 	}
 	if branch := firstLine(output(ctx, path, p.CommandPath, "symbolic-ref", "--short", "HEAD")); branch != "" &&
 		!strings.HasPrefix(branch, "fatal: ") {
-		for _, ref := range []string{"refs/remotes/" + p.DefaultRemote + "/" + branch, "refs/heads/" + branch, branch} {
+		for _, ref := range []string{"refs/remotes/" + remoteName(a.Plugin, p) + "/" + branch, "refs/heads/" + branch, branch} {
 			if sha := resolve(ctx, path, p.CommandPath, ref); sha != "" {
 				return sha, nil
 			}
@@ -330,12 +327,13 @@ func (g *Protocol) RemoteRevision(ctx context.Context, a pm.ProtocolArgs) (strin
 		return "", err
 	}
 	path := a.Plugin.String("path")
-	rev := a.Plugin.String("rev")
+	rev := revision(ctx, a, p)
 	if rev == "" {
 		rev = defaultBranch(ctx, a, p)
 	}
-	for _, ref := range []string{"refs/remotes/" + p.DefaultRemote + "/" + rev, "refs/tags/" + rev, rev} {
-		if sha := resolve(ctx, path, p.CommandPath, ref); sha != "" {
+	for _, ref := range []string{"refs/remotes/" + remoteName(a.Plugin, p) + "/" + rev, "refs/tags/" + rev, rev} {
+		// An annotated tag has a hash of its own.
+		if sha := resolve(ctx, path, p.CommandPath, ref+"^{commit}"); sha != "" {
 			return sha, nil
 		}
 	}
@@ -390,12 +388,30 @@ func (g *Protocol) CheckRemoteCommands(_ context.Context, a pm.ProtocolArgs) ([]
 	if err != nil {
 		return nil, err
 	}
-	remote := p.DefaultRemote
+	remote := remoteName(a.Plugin, p)
 	return []pm.Command{
-		{Command: p.CommandPath, Args: []string{"fetch", remote, "--tags"}},
+		{Command: p.CommandPath, Args: append(initArgs(p), "fetch", remote, "--tags")},
 		{Command: p.CommandPath, Args: []string{"log", "HEAD.." + remote + "/HEAD", "--graph", "--no-show-signature",
 			`--pretty=format:"%h [%cr] %s"`}},
 	}, nil
+}
+
+// remoteName is the remote of the plugin.
+func remoteName(pl pm.Plugin, p Params) string {
+	if r := attrs(pl).GitRemote; r != "" {
+		return r
+	}
+	return p.DefaultRemote
+}
+
+// revision is the rev of the plugin: with "*" in it, the last tag it
+// matches.
+func revision(ctx context.Context, a pm.ProtocolArgs, p Params) string {
+	rev := a.Plugin.String("rev")
+	if strings.Contains(rev, "*") {
+		return firstLine(output(ctx, a.Plugin.String("path"), p.CommandPath, "tag", rev, "--list", "--sort", "-version:refname"))
+	}
+	return rev
 }
 
 func defaultBranchName(p pm.Plugin) string {
@@ -406,12 +422,13 @@ func defaultBranchName(p pm.Plugin) string {
 }
 
 func defaultBranch(ctx context.Context, a pm.ProtocolArgs, p Params) string {
-	rev := firstLine(output(ctx, a.Plugin.String("path"), p.CommandPath, "symbolic-ref", "refs/remotes/"+p.DefaultRemote+"/HEAD"))
+	head := "refs/remotes/" + remoteName(a.Plugin, p) + "/"
+	rev := firstLine(output(ctx, a.Plugin.String("path"), p.CommandPath, "symbolic-ref", head+"HEAD"))
 	if rev == "" || strings.HasPrefix(rev, "fatal: ") {
 		return defaultBranchName(a.Plugin)
 	}
 	// refs/remotes/origin/main: the branch is main.
-	return strings.TrimPrefix(rev, "refs/remotes/"+p.DefaultRemote+"/")
+	return strings.TrimPrefix(rev, head)
 }
 
 func resolve(ctx context.Context, dir, git, ref string) string {
